@@ -42,9 +42,9 @@ run `groupwarden ledger posts --since <YYYY-MM-DD> --config <live config>`;
 each entry's `Message:` block is the post as the bot read it. Take the text
 from there and ask the user only when the post is not listed (decided before
 store migration 14, or its copy is past `retention.evidence_days`). A post
-with more than a plain body prefixes each line with its field (`caption: `,
-`poll.question: `, `poll.option: `): drop the prefixes before `corpus add` and
-choose `--type` from them.
+with more than a plain body starts each line with its field and a colon
+(`caption:`, `poll.question:`, `poll.option:`): drop those before `corpus add`
+and choose `--type` from them.
 
 Ask what kind of post it was if it is not obvious (`text`, `image-caption`,
 `poll`, `contact`, `invite`, `event`) and the sender's display name if the user
