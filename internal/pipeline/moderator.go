@@ -148,9 +148,17 @@ func (m *Moderator) decideMessage(ctx context.Context, tx *sql.Tx, ev *client.Me
 	if d.Action == rules.DeleteRemoveBan {
 		return nil // the rule's own plan deletes it (or it is too old to)
 	}
-	// A log rule or a watch-only match reported it (with its copy); the post
-	// of a banned member is still deleted.
-	return m.bannedPost(ctx, tx, ev, item, community, cur, false)
+	// A log rule or a watch-only match reported it; the post of a banned
+	// member is still deleted. A watch-only match showed the post with its
+	// copy; a log rule's report is only counted in the daily summary, so the
+	// post is kept and shown as one no rule matched.
+	return m.bannedPost(ctx, tx, ev, item, community, cur, logOnly(p))
+}
+
+// logOnly reports whether p's reports are all a log rule's, which the admin
+// chat never shows on their own (they are counted in the daily summary).
+func logOnly(p ledger.Plan) bool {
+	return !slices.ContainsFunc(p.Reports, func(r store.Report) bool { return r.Kind != ledger.KindLog })
 }
 
 // bannedPost deletes a post when its sender is banned in community and it is
@@ -159,10 +167,10 @@ func (m *Moderator) decideMessage(ctx context.Context, tx *sql.Tx, ev *client.Me
 // before their removal, whether or not a log rule or a watch-only rule matched
 // it. A ban a pause holds does not count until it is applied: the pause may
 // be the breaker's, held because a rule may be misfiring, and the ban may
-// still fail. The removal is the sweep's or the join's. With keep (no rule
-// reported the post), a delete newly planned also keeps a copy of the post and
-// shows it in the admin chat (keepBannedPost); the ledger row and a log line
-// record the delete.
+// still fail. The removal is the sweep's or the join's. With keep (no report
+// showed the post in the admin chat), a delete newly planned also keeps a copy
+// of the post and shows it there (keepBannedPost); the ledger row and a log
+// line record the delete.
 func (m *Moderator) bannedPost(ctx context.Context, tx *sql.Tx, ev *client.Message, item Item, community string,
 	cur *config.Loaded, keep bool) error {
 	if item.ReportOnly || ev.TargetID == "" || !enforced(cur.Rules, community) {
