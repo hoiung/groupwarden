@@ -356,6 +356,12 @@ func exemptWho(e rules.Exemption) string {
 // sender's claim, so a smaller or missing one only means the download is
 // tried, and the download itself stops at the limit (action.MediaFetcher).
 func (m *Moderator) evidence(ev *client.Message, community string, cur *config.Loaded) (*store.Evidence, error) {
+	return newEvidence(ev, community, cur.Config.Evidence.MaxAttachmentMB)
+}
+
+// newEvidence is Moderator.evidence for a post of community, with
+// evidence.max_attachment_mb maxMB.
+func newEvidence(ev *client.Message, community string, maxMB int) (*store.Evidence, error) {
 	fields, err := json.Marshal(ev.Fields)
 	if err != nil {
 		return nil, fmt.Errorf("evidence fields: %w", err)
@@ -373,7 +379,7 @@ func (m *Moderator) evidence(ev *client.Message, community string, cur *config.L
 		Normalised: string(normJSON)}
 	if md := ev.Media; md != nil {
 		e.MediaKind, e.MediaMime, e.MediaName, e.MediaSize = md.Kind, md.MimeType, md.FileName, md.Size
-		limit := uint64(cur.Config.Evidence.MaxAttachmentMB) << 20 // #nosec G115 -- the schema bounds it to 1..50
+		limit := uint64(maxMB) << 20 // #nosec G115 -- the schema bounds it to 1..50
 		if md.Size > limit {
 			e.MediaState = store.MediaTooLarge
 		} else {
