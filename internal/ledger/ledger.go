@@ -34,6 +34,7 @@ const (
 	KindUndoRace       = "undo_race"        // a removal went out while [Undo] or /unban ran: re-invite by hand (priority)
 	KindBanCLI         = "ban_cli"          // a ban added or removed with the ban command
 	KindNotDone        = "not_done"         // an action the bot gave up on: do it by hand (priority)
+	KindAdminBanPost   = "admin_ban_post"   // a post an admin's ban from the admin chat deletes (or leaves), as the bot kept it
 )
 
 // Buttons on reports (Telegram renders them; the names are the contract).
