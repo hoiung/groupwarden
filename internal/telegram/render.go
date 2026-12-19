@@ -66,7 +66,7 @@ func render(r store.Report, ev *store.Evidence, groupName string) rendered {
 		return followups(r, nil, 0)
 	}
 	head := header(r, ev, groupName, true)
-	parts, starts := split(head+"\n"+messageText(ev), head)
+	parts, starts := split(head+"\n"+MessageText(ev), head)
 	member := units(head + "\n") // where the member's text starts
 	out := newRendered(len(parts))
 	out.parts = parts
@@ -88,7 +88,7 @@ func render(r store.Report, ev *store.Evidence, groupName string) rendered {
 func followups(r store.Report, ev *store.Evidence, from int) rendered {
 	content := r.Text
 	if ev != nil {
-		content = messageText(ev)
+		content = MessageText(ev)
 	}
 	parts, starts := split(afterUnits(content, from), "")
 	out := newRendered(len(parts))
@@ -172,8 +172,8 @@ func sender(ev *store.Evidence, named bool) string {
 	return name + " (" + mask.IDs(id) + ")"
 }
 
-// messageText is every field the sender wrote, exactly as sent.
-func messageText(ev *store.Evidence) string {
+// MessageText is every field the sender wrote, exactly as sent.
+func MessageText(ev *store.Evidence) string {
 	var fields []client.Field
 	if err := json.Unmarshal([]byte(ev.Fields), &fields); err != nil {
 		return "(the evidence copy's text could not be read: " + err.Error() + ")"
