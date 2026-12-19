@@ -79,7 +79,8 @@ VALUES ('msg|old', ?, 'OLD', ?, ?)`, group, at.UnixMilli(), at.UnixMilli()); err
 		t.Fatal(err)
 	}
 	got := posts()
-	if len(got) != 1 || got[0] != (Post{Chat: group, MsgID: "NEW", Sender: sender, ServerTime: time.UnixMilli(at.UnixMilli())}) {
+	if len(got) != 1 || got[0] != (Post{Chat: group, MsgID: "NEW", Sender: sender, SenderAlt: phone,
+		ServerTime: time.UnixMilli(at.UnixMilli())}) {
 		t.Fatalf("posts %+v, want the one decided after the migration that no delete is queued for", got)
 	}
 	// SeenBy (`member show`) lists every post of theirs on record, a delete
@@ -110,5 +111,58 @@ VALUES ('msg|old', ?, 'OLD', ?, ?)`, group, at.UnixMilli(), at.UnixMilli()); err
 	}
 	if got := seenBy(phone); len(got) != 0 {
 		t.Fatalf("SeenBy after member forget: %v, want none", got)
+	}
+}
+
+// TestSeenPostKept: a post's seen row keeps its text; an edit replaces it on
+// the post it edits and keeps none of its own; `member forget` empties it,
+// and an edit arriving after that leaves it empty.
+func TestSeenPostKept(t *testing.T) {
+	ctx := context.Background()
+	const (
+		group  = "99999000000111@g.us" // synthetic IDs, listed in .secret-pii-allowlist
+		sender = "99999000000444@lid"
+	)
+	at := time.Date(2026, 10, 6, 12, 0, 0, 0, time.UTC)
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "g.db"), Options{Now: func() time.Time { return at }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	decide := func(id string, seen Seen) {
+		t.Helper()
+		if _, err := s.InboxPut(ctx, "msg|"+id, "message", []byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := s.InboxOldest(ctx, 1)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("inbox %+v %v", rows, err)
+		}
+		if err := s.Decide(ctx, rows[0], seen, func(*sql.Tx) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	postOf := func(id string) string {
+		t.Helper()
+		var p string
+		if err := s.db.QueryRowContext(ctx, `SELECT post FROM seen WHERE msg_id = ?`, id).Scan(&p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	decide("P1", Seen{Chat: group, MsgID: "P1", ServerTime: at, Sender: sender, Post: "first"})
+	decide("E1", Seen{Chat: group, MsgID: "E1", ServerTime: at, EditOf: "P1", Post: "edited"})
+	if postOf("P1") != "edited" || postOf("E1") != "" {
+		t.Fatalf("P1 %q, E1 %q, want P1 as edited and nothing kept on the edit's row", postOf("P1"), postOf("E1"))
+	}
+	if got, err := s.SeenBy(ctx, []string{sender}); err != nil || len(got) != 1 || got[0].Kept != "edited" {
+		t.Fatalf("SeenBy %+v %v", got, err)
+	}
+	if _, err := s.ForgetMember(ctx, []string{sender}); err != nil {
+		t.Fatal(err)
+	}
+	decide("E2", Seen{Chat: group, MsgID: "E2", ServerTime: at, EditOf: "P1", Post: "edited again"})
+	if postOf("P1") != "" {
+		t.Fatalf("P1 %q after member forget and a later edit, want it empty", postOf("P1"))
 	}
 }
