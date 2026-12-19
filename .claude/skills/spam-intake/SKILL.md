@@ -36,10 +36,10 @@ counts, and applied only on the user's yes.
 
 ## 2. Save the sample
 
-A post an admin banned by hand (`/ban`) that the user has no copy of: on the
-bot's node, as its user, run `groupwarden ledger posts --since <YYYY-MM-DD>
---config <live config>`; each entry's `Message:` block is the post as the bot
-read it. Take the text from there and ask the user only when the post is not
+A post an admin banned by hand (`/ban`), or one a banned member posted that
+the bot deleted, that the user has no copy of: on the bot's node, as its user,
+run `groupwarden ledger posts --since <YYYY-MM-DD> --config <live config>`;
+each entry's `Message:` block is the post as the bot read it. Take the text from there and ask the user only when the post is not
 listed (decided before store migration 14, or its copy is past
 `retention.evidence_days`). A post with more than a plain body prefixes each
 line with its field (`caption: `, `poll.question: `, `poll.option: `): drop
