@@ -150,6 +150,14 @@ func TestLedgerSummary(t *testing.T) {
 				in(store.ActRemove, "99999000000888@g.us", "set-b", true)}},
 		{Trigger: "M2", Target: client.Member{LID: memberLID}, ConfigHash: "h",
 			Intents: []ledger.Intent{in(store.ActRevoke, cmdGroup, cmdCommunity, false)}},
+		// Ordered by an admin: /ban <number> in the admin chat, and the ban
+		// command on the node.
+		{Trigger: store.AdminBanTrigger + "1", Target: client.Member{LID: "99999000000777@lid"}, ConfigHash: "h",
+			Ban: []string{store.BanEverywhere}, BanEnforce: true, BanCommunity: cmdCommunity,
+			Intents: []ledger.Intent{{Action: store.ActRevoke, Chat: cmdGroup, Community: cmdCommunity, Enforce: true,
+				MsgID: "P3"}}},
+		{Trigger: store.CLITrigger + "2", Target: client.Member{LID: "99999000000888@lid"}, ConfigHash: "h",
+			Ban: []string{store.BanEverywhere}, BanEnforce: true, BanCommunity: "set-b"},
 	} {
 		if err := st.Write(ctx, func(tx *sql.Tx) error {
 			_, err := ledger.Write(ctx, tx, p, time.Now())
@@ -161,9 +169,97 @@ func TestLedgerSummary(t *testing.T) {
 	if code := te.sub("ledger", "summary"); code != 0 {
 		t.Fatalf("exit %d: %s", code, te.errb)
 	}
-	want := cmdCommunity + " enforce ban=1 remove=2 revoke=1\n" + cmdCommunity + " shadow revoke=1\nset-b enforce remove=1\n"
+	want := cmdCommunity + " enforce automatic ban=1 remove=2 revoke=1\n" + cmdCommunity + " enforce manual ban=1 revoke=1\n" +
+		cmdCommunity + " shadow automatic revoke=1\nset-b enforce automatic remove=1\nset-b enforce manual ban=1\n"
 	if te.out.String() != want {
 		t.Fatalf("summary:\n%s\nwant:\n%s", te.out, want)
+	}
+}
+
+// TestLedgerPosts (#15): `ledger posts` prints each kept copy of a post an
+// admin's ban deleted, with its text, from --since on.
+func TestLedgerPosts(t *testing.T) {
+	te := newTestEnv(t, &clienttest.Fake{})
+	te.provision(t)
+	if code := te.sub("ledger", "posts"); code != 0 || te.out.String() != "no kept posts of admin bans\n" {
+		t.Fatalf("none kept: exit %d %q", code, te.out)
+	}
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(te.dir, "data", "groupwarden.db"), store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	at := time.Date(2026, 12, 19, 15, 43, 0, 0, time.UTC)
+	if err := st.Write(ctx, func(tx *sql.Tx) error {
+		id, err := store.InsertEvidence(ctx, tx, store.Evidence{Chat: cmdGroup, Community: cmdCommunity, Sender: spammerLID,
+			Subject: spammerLID, PushName: "Promo Pat", MsgID: "P1", TargetID: "P1", MsgTime: at,
+			Fields: `[{"name":"body","text":"KEPT-TEXT join my group","match":"KEPT-TEXT join my group"}]`, Normalised: `[]`,
+			MediaKind: "image", MediaState: store.MediaFailed}, at)
+		if err != nil {
+			return err
+		}
+		// A rule hit's report is not listed.
+		if _, err := store.InsertReport(ctx, tx, store.Report{Kind: ledger.KindAction, Community: cmdCommunity,
+			Subject: spammerLID, EvidenceID: id, Text: "rule hit"}, nil, at); err != nil {
+			return err
+		}
+		_, err = store.InsertReport(ctx, tx, store.Report{Kind: ledger.KindAdminBanPost, Community: cmdCommunity,
+			Subject: spammerLID, EvidenceID: id, Text: "Banned in the admin chat by telegram:1 (Ann): a post of theirs.",
+			Action: "deleted for everyone"}, nil, at)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, since := range []string{"", "2026-12-19"} {
+		args := []string{"ledger", "posts"}
+		if since != "" {
+			args = append(args, "--since", since)
+		}
+		code := te.sub(args...)
+		out := te.out.String()
+		for _, want := range []string{"2026-12-19 15:43 UTC", "(Ann)", "Sender: Promo Pat", "Action: deleted for everyone",
+			"Attachment: image, not kept", "Message:\nKEPT-TEXT join my group\n"} {
+			if code != 0 || !strings.Contains(out, want) || strings.Contains(out, "rule hit") {
+				t.Fatalf("--since %q: exit %d %q, want %q and no rule hit", since, code, out, want)
+			}
+		}
+	}
+	if code := te.sub("ledger", "posts", "--since", "2026-12-20"); code != 0 ||
+		te.out.String() != "no kept posts of admin bans\n" {
+		t.Fatalf("since after: exit %d %q", code, te.out)
+	}
+	if code := te.sub("ledger", "posts", "--since", "19/12/2026"); code != exitUsage {
+		t.Fatalf("a bad date: exit %d, want %d", code, exitUsage)
+	}
+}
+
+// TestMemberShowKeptPost (#15): `member show` prints each post's kept text
+// (`member forget` emptying it: store TestSeenPostKept).
+func TestMemberShowKeptPost(t *testing.T) {
+	te := newTestEnv(t, &clienttest.Fake{})
+	te.provision(t)
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(te.dir, "data", "groupwarden.db"), store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.InboxPut(ctx, "msg|P1", "message", []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.InboxOldest(ctx, 1)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("inbox %+v %v", rows, err)
+	}
+	if err := st.Decide(ctx, rows[0], store.Seen{Chat: cmdGroup, MsgID: "P1", ServerTime: time.Now(), Sender: spammerLID,
+		Post: `{"fields":[{"name":"body","text":"KEPT-TEXT"}]}`}, func(*sql.Tx) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if code := te.sub("member", "show", spammerLID); code != 0 || !strings.Contains(te.out.String(), "KEPT-TEXT") {
+		t.Fatalf("member show: exit %d %q, want the post's kept text", code, te.out)
 	}
 }
 
