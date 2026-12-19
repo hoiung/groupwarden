@@ -53,11 +53,12 @@ func InsertEvidence(ctx context.Context, tx *sql.Tx, e Evidence, now time.Time) 
 	}
 	res, err := tx.ExecContext(ctx, `
 INSERT INTO evidence (chat, community, sender, sender_alt, subject, push_name, msg_id, target_id, msg_time, fields,
-	normalised, rule, config_hash, media_kind, media_mime, media_name, media_size, media_raw, media_state, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	normalised, rule, config_hash, media_kind, media_mime, media_name, media_size, media_raw, media_state, media_error,
+	created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.Chat, e.Community, e.Sender, e.SenderAlt, e.Subject, e.PushName, e.MsgID, e.TargetID, msOf(e.MsgTime), e.Fields,
 		e.Normalised, e.Rule, e.ConfigHash, e.MediaKind, e.MediaMime, e.MediaName, int64(e.MediaSize), e.MediaRaw, // #nosec G115 -- a WhatsApp attachment size is far below 2^63
-		e.MediaState, now.UnixMilli())
+		e.MediaState, e.MediaError, now.UnixMilli())
 	if err != nil {
 		return 0, fmt.Errorf("evidence insert: %w", err)
 	}
