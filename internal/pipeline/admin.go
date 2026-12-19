@@ -190,10 +190,12 @@ func postsTooOld(maxAge time.Duration) string {
 // older than act_on_replay_max_age is recorded failed and never sent; one in
 // a community in shadow mode, or for a ban that is not enforced, is recorded
 // only; one in a community where m is a current admin is left alone (the
-// executor would refuse each delete with a report of its own). It reads
-// through tx, so a delete queued meanwhile is never planned twice.
+// executor would refuse each delete with a report of its own). Every post
+// planned, deleted or not, gets a kept copy shown in the admin chat
+// (keepCopy), naming actor; paused is the pause in force. It reads and
+// writes through tx, so a delete queued meanwhile is never planned twice.
 func (a *Admin) postDeletes(ctx context.Context, tx *sql.Tx, m client.Member, scopes []string, enforce bool,
-	skipChat client.JID, skipMsg string) ([]ledger.Intent, Posts, error) {
+	skipChat client.JID, skipMsg, actor string, paused store.Scope) ([]ledger.Intent, Posts, error) {
 	var n Posts
 	cur := a.Config.Current()
 	rs := cur.Rules
@@ -255,6 +257,9 @@ func (a *Admin) postDeletes(ctx context.Context, tx *sql.Tx, m client.Member, sc
 			n.Refused++
 		default:
 			n.Deleting++
+		}
+		if err := a.keepCopy(ctx, tx, m, p, in, actor, paused); err != nil {
+			return nil, n, err
 		}
 		out = append(out, in)
 	}
@@ -361,7 +366,7 @@ func (a *Admin) banPlan(ctx context.Context, p ledger.Plan, subject client.JID, 
 			return nil
 		}
 		paused = pausedScope(ctx, tx, a.Store)
-		deletes, n, err := a.postDeletes(ctx, tx, p.Target, p.Ban, enforce, inChat, reported)
+		deletes, n, err := a.postDeletes(ctx, tx, p.Target, p.Ban, enforce, inChat, reported, actor, paused)
 		if err != nil {
 			return err
 		}
@@ -456,7 +461,7 @@ func (a *Admin) BanNumber(ctx context.Context, phone client.JID, actor string) (
 	if err := a.Store.Write(ctx, func(tx *sql.Tx) error {
 		out.Paused = pausedScope(ctx, tx, a.Store)
 		var err error
-		if p.Intents, out.Posts, err = a.postDeletes(ctx, tx, m, p.Ban, true, "", ""); err != nil {
+		if p.Intents, out.Posts, err = a.postDeletes(ctx, tx, m, p.Ban, true, "", "", actor, out.Paused); err != nil {
 			return err
 		}
 		if w, err = ledger.Write(ctx, tx, p, now); err != nil {
