@@ -109,7 +109,7 @@ func (e *env) ledgerSummary(ctx context.Context, cfg *config.Config) int {
 	return exitOK
 }
 
-// ledgerPosts prints, oldest first, every post an admin's ban from the admin
+// ledgerPosts prints, newest first, every post an admin's ban from the admin
 // chat deleted or left (ledger.KindAdminBanPost) whose copy is still kept,
 // from since on: the report's lines, then the post's text as sent.
 func (e *env) ledgerPosts(ctx context.Context, cfg *config.Config, since string) int {
