@@ -56,7 +56,7 @@ func (a *Admin) keepCopy(ctx context.Context, tx *sql.Tx, m client.Member, p sto
 	if p.Kept == "" {
 		return nil
 	}
-	if done, err := store.KeptCopyExists(ctx, tx, ledger.KindAdminBanPost, p.Chat, p.MsgID); err != nil || done {
+	if done, err := store.KeptCopyExists(ctx, tx, ledger.KeptPostKinds, p.Chat, p.MsgID); err != nil || done {
 		return err
 	}
 	var k kept
@@ -88,9 +88,12 @@ func (a *Admin) keepCopy(ctx context.Context, tx *sql.Tx, m client.Member, p sto
 // keepBannedPost writes a kept copy of ev, a post by member, banned in
 // community, that the bot deletes as it arrives (bannedPost), and a report
 // that shows it in the admin chat, as an admin's ban shows the posts it
-// deletes (keepCopy).
+// deletes (keepCopy); once per post, an edit of a post already kept included.
 func (m *Moderator) keepBannedPost(ctx context.Context, tx *sql.Tx, ev *client.Message, member client.Member,
 	community string, cur *config.Loaded) error {
+	if done, err := store.KeptCopyExists(ctx, tx, ledger.KeptPostKinds, string(ev.Chat), ev.TargetID); err != nil || done {
+		return err
+	}
 	e, err := newEvidence(ev, community, cur.Config.Evidence.MaxAttachmentMB)
 	if err != nil {
 		return err
