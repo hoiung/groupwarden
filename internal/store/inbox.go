@@ -31,8 +31,11 @@ type Seen struct {
 	// fields, attachment description, never the attachment), kept as long as
 	// the row, so a ban from the admin chat keeps and shows the posts it
 	// deletes; "" for what is not a post. With EditOf set (an edit), Post
-	// replaces the kept text of the post EditOf names, and this row keeps none.
-	Post, EditOf string
+	// replaces the kept text of the post EditOf names, and this row keeps none;
+	// only when the post's sender, by either address, is EditBy or EditByAlt
+	// (who sent the edit: another member's poll vote or added option is
+	// not their post).
+	Post, EditOf, EditBy, EditByAlt string
 }
 
 // InboxPut stores an event unless the same delivery is already queued or was
@@ -124,9 +127,11 @@ ON CONFLICT (dedupe_key) DO NOTHING`, row.Key, seen.Chat, seen.MsgID, seen.Serve
 		}
 		if seen.EditOf != "" && seen.Post != "" {
 			// Only a post of its own keeps text (its sender is set), so a
-			// post `member forget` emptied stays empty.
-			if _, err := tx.ExecContext(ctx, `UPDATE seen SET post = ? WHERE chat = ? AND msg_id = ? AND sender != ''`,
-				seen.Post, seen.Chat, seen.EditOf); err != nil {
+			// post `member forget` emptied stays empty; and only its sender's
+			// edit replaces it.
+			if _, err := tx.ExecContext(ctx, `UPDATE seen SET post = ?1 WHERE chat = ?2 AND msg_id = ?3 AND sender != ''
+	AND ((?4 != '' AND ?4 IN (sender, sender_alt)) OR (?5 != '' AND ?5 IN (sender, sender_alt)))`,
+				seen.Post, seen.Chat, seen.EditOf, seen.EditBy, seen.EditByAlt); err != nil {
 				return fmt.Errorf("seen edit: %w", err)
 			}
 		}
