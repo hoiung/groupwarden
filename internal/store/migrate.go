@@ -266,6 +266,15 @@ CREATE INDEX evidence_sender_alt ON evidence (sender_alt) WHERE sender_alt != ''
 CREATE INDEX ledger_address ON ledger (address) WHERE address != '';
 CREATE INDEX bans_ledger ON bans (ledger_id);
 `,
+	// 14: each decided post as the bot read it (post: the display name, every
+	// field and the attachment's description, never the attachment), so a
+	// ban from the admin chat keeps a copy of each post it deletes and shows
+	// it in the admin chat. Kept as long as the row (the worker's
+	// seenRetention); '' for rows written before this and for what is not a
+	// post of its own.
+	`
+ALTER TABLE seen ADD COLUMN post TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // migrate brings the schema up to date in ONE write transaction. Every
