@@ -36,6 +36,13 @@ counts, and applied only on the user's yes.
 
 ## 2. Save the sample
 
+A post an admin banned by hand (`/ban`) that the user has no copy of: on the
+bot's node, as its user, run `groupwarden ledger posts --since <YYYY-MM-DD>
+--config <live config>`; each entry's `Message:` block is the post as the bot
+read it. Take the text from there and ask the user only when the post is not
+listed (decided before store migration 14, or its copy is past
+`retention.evidence_days`).
+
 Ask what kind of post it was if it is not obvious (`text`, `image-caption`,
 `poll`, `contact`, `invite`, `event`) and the sender's display name if the user
 has it. Then pipe the message in as the bot reads it, with a heredoc delimiter
