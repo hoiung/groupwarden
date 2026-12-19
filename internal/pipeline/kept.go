@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"time"
 
 	"github.com/hoiung/groupwarden/internal/client"
+	"github.com/hoiung/groupwarden/internal/config"
 	"github.com/hoiung/groupwarden/internal/ledger"
 	"github.com/hoiung/groupwarden/internal/mask"
 	"github.com/hoiung/groupwarden/internal/store"
@@ -74,21 +76,45 @@ func (a *Admin) keepCopy(ctx context.Context, tx *sql.Tx, m client.Member, p sto
 		e.Fields = p.Kept // unreadable as fields: the admin chat shows why (telegram.MessageText)
 	}
 	e.Subject = m.Key()
-	if e.MediaKind != "" {
-		e.MediaState, e.MediaRaw, e.MediaError = store.MediaFailed, nil, attachmentNotKept
-	}
-	now := a.Store.Now()
-	id, err := store.InsertEvidence(ctx, tx, *e, now)
-	if err != nil {
-		return err
-	}
 	text := "Banned in the admin chat by " + actor + ": a post of theirs, as the bot kept it."
 	if !banEnforced {
 		text = "Recorded in the admin chat by " + actor + " (shadow mode: nobody is banned): a post of theirs, as the " +
 			"bot kept it."
 	}
-	_, err = store.InsertReport(ctx, tx, store.Report{Kind: ledger.KindAdminBanPost, Community: in.Community,
-		Subject: m.Key(), EvidenceID: id, Text: text, Action: keptAction(in, paused, banEnforced)}, nil, now)
+	return insertKept(ctx, tx, e, store.Report{Kind: ledger.KindAdminBanPost, Community: in.Community, Subject: m.Key(),
+		Text: text, Action: keptAction(in, paused, banEnforced)}, a.Store.Now())
+}
+
+// keepBannedPost writes a kept copy of ev, a post by member, banned in
+// community, that the bot deletes as it arrives (bannedPost), and a report
+// that shows it in the admin chat, as an admin's ban shows the posts it
+// deletes (keepCopy).
+func (m *Moderator) keepBannedPost(ctx context.Context, tx *sql.Tx, ev *client.Message, member client.Member,
+	community string, cur *config.Loaded) error {
+	e, err := newEvidence(ev, community, cur.Config.Evidence.MaxAttachmentMB)
+	if err != nil {
+		return err
+	}
+	e.Subject = member.Key()
+	in := ledger.Intent{Enforce: true}
+	return insertKept(ctx, tx, e, store.Report{Kind: ledger.KindBannedPost, Community: community,
+		Subject: member.Key(), Text: "A banned member posted in " + CommunityLabel(cur.Config, community) +
+			": the post as the bot kept it.", Action: keptAction(in, pausedScope(ctx, tx, m.Store), true) +
+			" (its sender is banned)"}, m.Store.Now())
+}
+
+// insertKept writes e, a kept copy (its attachment described, never saved),
+// and r, the report that shows it in the admin chat, inside tx.
+func insertKept(ctx context.Context, tx *sql.Tx, e *store.Evidence, r store.Report, now time.Time) error {
+	if e.MediaKind != "" {
+		e.MediaState, e.MediaRaw, e.MediaError = store.MediaFailed, nil, attachmentNotKept
+	}
+	id, err := store.InsertEvidence(ctx, tx, *e, now)
+	if err != nil {
+		return err
+	}
+	r.EvidenceID = id
+	_, err = store.InsertReport(ctx, tx, r, nil, now)
 	return err
 }
 
