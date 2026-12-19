@@ -705,14 +705,17 @@ func ledgerRows(ctx context.Context, q queryer, query string, args ...any) ([]Le
 type SummaryRow struct {
 	Community string
 	Mode      string
+	Manual    bool // an admin ordered the rows (AdminOrdered); otherwise the bot did
 	Action    Action
 	Count     int
 }
 
-// LedgerSummary counts rows per community, mode and action.
+// LedgerSummary counts rows per community, mode, who ordered them (the bot or
+// an admin) and action.
 func (s *Store) LedgerSummary(ctx context.Context) ([]SummaryRow, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT community, mode, action, COUNT(*) FROM ledger
-GROUP BY community, mode, action ORDER BY community, mode, action`)
+	rows, err := s.db.QueryContext(ctx, `SELECT community, mode,
+	EXISTS (SELECT 1 FROM json_each(?) WHERE instr(ledger.trigger_id, value) = 1) AS manual, action, COUNT(*) FROM ledger
+GROUP BY community, mode, manual, action ORDER BY community, mode, manual, action`, jsonList(adminTriggers))
 	if err != nil {
 		return nil, fmt.Errorf("read ledger: %w", err)
 	}
@@ -720,7 +723,7 @@ GROUP BY community, mode, action ORDER BY community, mode, action`)
 	var out []SummaryRow
 	for rows.Next() {
 		var r SummaryRow
-		if err := rows.Scan(&r.Community, &r.Mode, &r.Action, &r.Count); err != nil {
+		if err := rows.Scan(&r.Community, &r.Mode, &r.Manual, &r.Action, &r.Count); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
