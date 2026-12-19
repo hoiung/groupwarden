@@ -129,7 +129,7 @@ func (e *env) ledgerPosts(ctx context.Context, cfg *config.Config, since string)
 		return exitFail
 	}
 	defer st.Close()
-	reps, err := st.ReportsOfKinds(ctx, []string{ledger.KindAdminBanPost, ledger.KindBannedPost}, from)
+	reps, err := st.ReportsOfKinds(ctx, ledger.KeptPostKinds, from)
 	if err != nil {
 		fmt.Fprintf(e.stderr, "groupwarden: %v\n", err)
 		return exitFail
