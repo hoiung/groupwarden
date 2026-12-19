@@ -127,7 +127,8 @@ Store commands (work beside run):
   ledger summary               count shadow and enforce actions per community, automatic (by the bot) and manual
                                (ordered by an admin)
   ledger posts [--since <YYYY-MM-DD>]
-                               print the posts admins' bans deleted, with their text, while their copy is kept
+                               print the posts bans deleted (an admin's, and a banned member's post deleted as it
+                               arrived), with their text, while their copy is kept
   ban add|remove <lid|phone>   add to or lift from the ban list [--community <id>]
   ban list                     print the ban list
   member show <lid|phone>      print everything held about one person (JSON)
