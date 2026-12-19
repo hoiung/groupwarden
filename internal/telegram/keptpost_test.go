@@ -35,7 +35,7 @@ func (h *harness) kept() map[string]struct {
 		r  store.Report
 		ev store.Evidence
 	}{}
-	reps, err := h.k.Store.ReportsOfKind(h.k.Ctx, ledger.KindAdminBanPost, time.Time{})
+	reps, err := h.k.Store.ReportsOfKinds(h.k.Ctx, []string{ledger.KindAdminBanPost}, time.Time{})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestBanKeepsPosts(t *testing.T) {
 		if shown != 2 {
 			t.Fatalf("%d posts shown in the admin chat, want 2", shown)
 		}
-		got, err := h.k.Store.ReportsOfKind(h.k.Ctx, ledger.KindAdminBanPost, time.Time{})
+		got, err := h.k.Store.ReportsOfKinds(h.k.Ctx, []string{ledger.KindAdminBanPost}, time.Time{})
 		if err != nil || len(got) != 2 {
 			t.Fatalf("ReportsOfKind %+v %v, want the 2 kept posts", got, err)
 		}
@@ -239,6 +239,45 @@ func TestBanKeepsPosts(t *testing.T) {
 		ev := h.kept()["P1"].ev
 		if got := telegram.MessageText(&ev); got != "KEPT-TEXT-ORIGINAL" {
 			t.Fatalf("kept text %q, want the original", got)
+		}
+	})
+	// A post the banned member sends after the ban is deleted as it arrives
+	// and kept and shown the same way (his "case in", 2026-12-19); once per
+	// post, and not for a post a rule already reported with its own copy.
+	t.Run("banned-member-post-kept-on-arrival", func(t *testing.T) {
+		h := newHarness(t, "")
+		h.postText("P1", modtest.G1, "KEPT-TEXT-BEFORE-BAN")
+		h.command(telegramtest.ChatID, adminUser, "/ban "+spammerNumber, 0)
+		h.postText("P2", modtest.G2, "ARRIVAL-TEXT-AFTER-BAN")
+		edit := h.k.Msg("E2", modtest.G2, modtest.Spammer, "ARRIVAL-TEXT-EDITED")
+		edit.SenderAlt, edit.TargetID, edit.IsEdit = modtest.SpammerPhone, "P2", true
+		h.k.Deliver(edit)
+		w := h.k.Msg("W2", modtest.G1, modtest.Spammer, "crypto: inbox me") // a watch-only match: its own report
+		w.SenderAlt = modtest.SpammerPhone
+		h.k.Deliver(w)
+		h.k.Fire()
+		if !h.revoked(modtest.G2, "P2") || !h.revoked(modtest.G1, "W2") {
+			t.Fatalf("calls %v, want P2 and W2 deleted", h.k.Fake.Calls())
+		}
+		reps, err := h.k.Store.ReportsOfKinds(h.k.Ctx, []string{ledger.KindBannedPost}, time.Time{})
+		if err != nil || len(reps) != 1 {
+			t.Fatalf("banned-post reports %+v %v, want one, for P2", reps, err)
+		}
+		ev, ok, err := h.k.Store.Evidence(h.k.Ctx, reps[0].EvidenceID)
+		if err != nil || !ok || ev.MsgID != "P2" || telegram.MessageText(&ev) != "ARRIVAL-TEXT-AFTER-BAN" ||
+			reps[0].Action != "deleted for everyone (its sender is banned)" ||
+			!strings.HasPrefix(reps[0].Text, "A banned member posted in") || reps[0].Subject == "" {
+			t.Fatalf("report %+v, copy %+v (%v %v)", reps[0], ev, ok, err)
+		}
+		h.drain()
+		var shown bool
+		for _, r := range h.srv.Requests("sendMessage") {
+			if contains(r.Params["text"], "ARRIVAL-TEXT-AFTER-BAN", "Action: deleted for everyone (its sender is banned)") {
+				shown = true
+			}
+		}
+		if !shown {
+			t.Fatal("the post deleted on arrival was not shown in the admin chat")
 		}
 	})
 	t.Run("forget-strips-the-copy", func(t *testing.T) {
