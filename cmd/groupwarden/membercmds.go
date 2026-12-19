@@ -109,9 +109,10 @@ func (e *env) ledgerSummary(ctx context.Context, cfg *config.Config) int {
 	return exitOK
 }
 
-// ledgerPosts prints, newest first, every post an admin's ban from the admin
-// chat deleted or left (ledger.KindAdminBanPost) whose copy is still kept,
-// from since on: the report's lines, then the post's text as sent.
+// ledgerPosts prints, newest first, every post a ban deleted or left whose
+// copy is still kept, from since on: an admin's ban from the admin chat
+// (ledger.KindAdminBanPost) and a banned member's post deleted as it arrived
+// (ledger.KindBannedPost); the report's lines, then the post's text as sent.
 func (e *env) ledgerPosts(ctx context.Context, cfg *config.Config, since string) int {
 	var from time.Time
 	if since != "" {
@@ -128,13 +129,13 @@ func (e *env) ledgerPosts(ctx context.Context, cfg *config.Config, since string)
 		return exitFail
 	}
 	defer st.Close()
-	reps, err := st.ReportsOfKind(ctx, ledger.KindAdminBanPost, from)
+	reps, err := st.ReportsOfKinds(ctx, []string{ledger.KindAdminBanPost, ledger.KindBannedPost}, from)
 	if err != nil {
 		fmt.Fprintf(e.stderr, "groupwarden: %v\n", err)
 		return exitFail
 	}
 	if len(reps) == 0 {
-		fmt.Fprintln(e.stdout, "no kept posts of admin bans")
+		fmt.Fprintln(e.stdout, "no kept posts of bans")
 		return exitOK
 	}
 	for _, r := range reps {
