@@ -131,8 +131,8 @@ func (s *Store) ForgetMember(ctx context.Context, ids []string) (Forgotten, erro
 			return err
 		}
 		// The delivery records stay (a redelivery must still be ignored) but
-		// no longer name who sent the post.
-		if _, err := tx.ExecContext(ctx, `UPDATE seen SET sender = '', sender_alt = '' WHERE sender `+in+
+		// no longer name who sent the post, nor keep its text.
+		if _, err := tx.ExecContext(ctx, `UPDATE seen SET sender = '', sender_alt = '', post = '' WHERE sender `+in+
 			` OR sender_alt `+in, list); err != nil {
 			return err
 		}
