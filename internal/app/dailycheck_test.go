@@ -59,9 +59,9 @@ func TestDailyCheckOncePerDay(t *testing.T) {
 	if a := checks()[0]; a.Text != want || a.Priority || a.Kind.Priority() {
 		t.Fatalf("daily check %+v, want a routine report %q", a, want)
 	}
-	if got := h.status(store.StatusDailyCheckDay); got != "2026-10-06" {
-		t.Fatalf("daily_check_day = %q", got)
-	}
+	// The day is marked after the admin chat took the post (dailycheck.go), so
+	// wait for it rather than read it the moment the alert is recorded.
+	h.eventually("the day marked posted", func() bool { return h.status(store.StatusDailyCheckDay) == "2026-10-06" })
 
 	// A restarted bot (nothing marked in memory) reads the day posted from
 	// the store, and later ticks the same day post nothing.
