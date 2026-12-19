@@ -79,10 +79,19 @@ func (w *Worker) Run(ctx context.Context) error {
 		case <-w.Ready:
 		default:
 			w.Log.Info("inbox worker waiting for the group list before deciding anything")
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-w.Ready:
+			// A seen row holds its post's text (keepCopy), so its purge runs
+			// while the worker waits too: a group list that never loads (WhatsApp
+			// unreachable, a temporary ban) must not keep that text past
+			// seenRetention. Safe for dedupe: seenRetention outlasts any replay.
+			for waiting := true; waiting; {
+				w.purge(ctx)
+				select {
+				case <-ctx.Done():
+					return nil
+				case <-w.Ready:
+					waiting = false
+				case <-time.After(pollEvery):
+				}
 			}
 			w.Log.Info("group list loaded; inbox worker starting")
 		}
