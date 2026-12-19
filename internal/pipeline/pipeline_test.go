@@ -298,6 +298,53 @@ func TestWorkerWaitsForGroupList(t *testing.T) {
 	}
 }
 
+// TestSeenPurgedWhileWaiting: a seen row holds its post's text, so its purge
+// does not wait for the group list: a bot restarted while the list cannot load
+// (WhatsApp unreachable, a temporary ban) still drops a post decided over
+// seenRetention ago, text and all.
+func TestSeenPurgedWhileWaiting(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "g.db")
+	s := open(t, path, t0)
+	if err := worker(s, &recorder{}).Inbox.Persist(msg("ID1", "buy now", t0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker(s, &recorder{}).Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sender := []string{"99999000000444@lid"}
+	if posts, err := s.SeenBy(ctx, sender); err != nil || len(posts) != 1 || posts[0].Kept == "" {
+		t.Fatalf("seen rows %+v (%v), want the post with its text", posts, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	later := open(t, path, t0.Add(seenRetention+time.Hour))
+	w := worker(later, &recorder{})
+	w.Ready = (&Directory{}).Loaded() // never loads
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- w.Run(runCtx) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		posts, err := later.SeenBy(ctx, sender)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(posts) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("seen row %+v kept past seenRetention while the group list did not load", posts)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // failOn fails the decision of message bad every time, and of message flaky
 // the first flakyFails times; everything else is recorded.
 type failOn struct {
