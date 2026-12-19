@@ -131,6 +131,14 @@ func (s *Store) ReportsFor(ctx context.Context, subjects []string) ([]Report, er
 		jsonList(nonEmpty(subjects)))
 }
 
+// ReportsOfKind lists the reports of kind created at or after since, oldest
+// first, with their evidence copy still kept (a purged or forgotten copy
+// leaves its report out).
+func (s *Store) ReportsOfKind(ctx context.Context, kind string, since time.Time) ([]Report, error) {
+	return s.reports(ctx, `SELECT `+reportCols+` FROM reports WHERE kind = ? AND created_at >= ?
+	AND evidence_id IN (SELECT id FROM evidence) ORDER BY id`, kind, since.UnixMilli())
+}
+
 func (s *Store) reports(ctx context.Context, query string, args ...any) ([]Report, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
