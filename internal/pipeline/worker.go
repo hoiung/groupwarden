@@ -239,13 +239,16 @@ func (w *Worker) purge(ctx context.Context) {
 func seenOf(ev client.Event) store.Seen {
 	switch e := ev.(type) {
 	case *client.Message:
-		s := store.Seen{Chat: string(e.Chat), MsgID: e.ID, ServerTime: e.Time, Post: keepPost(e)}
-		if e.ID == e.TargetID {
+		s := store.Seen{Chat: string(e.Chat), MsgID: e.ID, ServerTime: e.Time}
+		switch {
+		case e.ID == e.TargetID:
 			// As the group addressed them (a delete names that address, as
 			// the moderator's does), and their other address to find it by.
-			s.Sender, s.SenderAlt = string(e.Sender), string(e.SenderAlt)
-		} else {
-			s.EditOf = e.TargetID // the post as edited is what a ban deletes
+			s.Sender, s.SenderAlt, s.Post = string(e.Sender), string(e.SenderAlt), keepPost(e)
+		case len(e.Fields) > 0 || e.Media != nil:
+			// The post as edited is what a ban deletes; an edit with nothing
+			// readable keeps the text before it.
+			s.EditOf, s.EditBy, s.EditByAlt, s.Post = e.TargetID, string(e.Sender), string(e.SenderAlt), keepPost(e)
 		}
 		return s
 	case *client.Undecryptable:
