@@ -204,9 +204,21 @@ func TestLedgerPosts(t *testing.T) {
 			Subject: spammerLID, EvidenceID: id, Text: "rule hit"}, nil, at); err != nil {
 			return err
 		}
-		_, err = store.InsertReport(ctx, tx, store.Report{Kind: ledger.KindAdminBanPost, Community: cmdCommunity,
+		if _, err = store.InsertReport(ctx, tx, store.Report{Kind: ledger.KindAdminBanPost, Community: cmdCommunity,
 			Subject: spammerLID, EvidenceID: id, Text: "Banned in the admin chat by telegram:1 (Ann): a post of theirs.",
-			Action: "deleted for everyone"}, nil, at)
+			Action: "deleted for everyone"}, nil, at); err != nil {
+			return err
+		}
+		// A later post of theirs, kept by a later ban: listed first.
+		later, err := store.InsertEvidence(ctx, tx, store.Evidence{Chat: cmdGroup, Community: cmdCommunity,
+			Sender: spammerLID, Subject: spammerLID, MsgID: "P2", TargetID: "P2", MsgTime: at.Add(time.Hour),
+			Fields: `[{"name":"body","text":"LATER-TEXT","match":"LATER-TEXT"}]`, Normalised: `[]`}, at.Add(time.Hour))
+		if err != nil {
+			return err
+		}
+		_, err = store.InsertReport(ctx, tx, store.Report{Kind: ledger.KindAdminBanPost, Community: cmdCommunity,
+			Subject: spammerLID, EvidenceID: later, Text: "Banned in the admin chat by telegram:1 (Ann): a post of theirs.",
+			Action: "deleted for everyone"}, nil, at.Add(time.Hour))
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -223,6 +235,9 @@ func TestLedgerPosts(t *testing.T) {
 			if code != 0 || !strings.Contains(out, want) || strings.Contains(out, "rule hit") {
 				t.Fatalf("--since %q: exit %d %q, want %q and no rule hit", since, code, out, want)
 			}
+		}
+		if strings.Index(out, "LATER-TEXT") > strings.Index(out, "KEPT-TEXT") {
+			t.Fatalf("--since %q: %q, want the newest post first", since, out)
 		}
 	}
 	if code := te.sub("ledger", "posts", "--since", "2026-12-20"); code != 0 ||
