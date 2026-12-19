@@ -15,9 +15,11 @@ import (
 	"github.com/hoiung/groupwarden/internal/client"
 	"github.com/hoiung/groupwarden/internal/config"
 	"github.com/hoiung/groupwarden/internal/ledger"
+	"github.com/hoiung/groupwarden/internal/mask"
 	"github.com/hoiung/groupwarden/internal/pipeline"
 	"github.com/hoiung/groupwarden/internal/rules"
 	"github.com/hoiung/groupwarden/internal/store"
+	"github.com/hoiung/groupwarden/internal/telegram"
 )
 
 // parseMember reads a member given as a LID ("<digits>@lid") or a phone
@@ -84,18 +86,73 @@ func (e *env) ledgerSummary(ctx context.Context, cfg *config.Config) int {
 		fmt.Fprintln(e.stdout, "no actions recorded")
 		return exitOK
 	}
-	type key struct{ community, mode string }
+	type key struct {
+		community, mode string
+		manual          bool
+	}
 	var order []key
 	counts := map[key][]string{}
 	for _, r := range rows {
-		k := key{r.Community, r.Mode}
+		k := key{r.Community, r.Mode, r.Manual}
 		if _, ok := counts[k]; !ok {
 			order = append(order, k)
 		}
 		counts[k] = append(counts[k], fmt.Sprintf("%s=%d", r.Action, r.Count))
 	}
 	for _, k := range order {
-		fmt.Fprintf(e.stdout, "%s %s %s\n", k.community, k.mode, strings.Join(counts[k], " "))
+		by := "automatic"
+		if k.manual {
+			by = "manual"
+		}
+		fmt.Fprintf(e.stdout, "%s %s %s %s\n", k.community, k.mode, by, strings.Join(counts[k], " "))
+	}
+	return exitOK
+}
+
+// ledgerPosts prints, oldest first, every post an admin's ban from the admin
+// chat deleted or left (ledger.KindAdminBanPost) whose copy is still kept,
+// from since on: the report's lines, then the post's text as sent.
+func (e *env) ledgerPosts(ctx context.Context, cfg *config.Config, since string) int {
+	var from time.Time
+	if since != "" {
+		t, err := time.Parse(time.DateOnly, since)
+		if err != nil {
+			fmt.Fprintf(e.stderr, "groupwarden: --since %q is not a date (YYYY-MM-DD)\n", since)
+			return exitUsage
+		}
+		from = t
+	}
+	st, err := e.openStore(ctx, cfg)
+	if err != nil {
+		fmt.Fprintf(e.stderr, "groupwarden: %v\n", err)
+		return exitFail
+	}
+	defer st.Close()
+	reps, err := st.ReportsOfKind(ctx, ledger.KindAdminBanPost, from)
+	if err != nil {
+		fmt.Fprintf(e.stderr, "groupwarden: %v\n", err)
+		return exitFail
+	}
+	if len(reps) == 0 {
+		fmt.Fprintln(e.stdout, "no kept posts of admin bans")
+		return exitOK
+	}
+	for _, r := range reps {
+		ev, ok, err := st.Evidence(ctx, r.EvidenceID)
+		if err != nil {
+			fmt.Fprintf(e.stderr, "groupwarden: %v\n", err)
+			return exitFail
+		}
+		if !ok {
+			continue // purged since the reports were read
+		}
+		fmt.Fprintf(e.stdout, "#%d %s\n%s\nGroup: %s (community %s)\nSender: %s (%s)\nAction: %s\n",
+			r.ID, r.CreatedAt.UTC().Format("2006-01-02 15:04 UTC"), r.Text, mask.IDs(ev.Chat), mask.IDs(ev.Community),
+			ev.PushName, mask.IDs(ev.Subject), r.Action)
+		if ev.MediaKind != "" {
+			fmt.Fprintf(e.stdout, "Attachment: %s, not kept\n", ev.MediaKind)
+		}
+		fmt.Fprintf(e.stdout, "Message:\n%s\n\n", telegram.MessageText(&ev))
 	}
 	return exitOK
 }
@@ -377,7 +434,7 @@ type memberRecord struct {
 	Bans      []banJSON            `json:"bans"`
 	Ledger    []ledgerJSON         `json:"ledger"`
 	Evidence  []evidenceJSON       `json:"evidence"`
-	Posts     []postJSON           `json:"posts"` // the seen table's record of their posts (no text)
+	Posts     []postJSON           `json:"posts"` // the seen table's record of their posts, with each post as kept
 	Session   *store.SessionMember `json:"whatsmeow,omitempty"`
 	Reports   []reportJSON         `json:"reports"`
 }
@@ -402,6 +459,7 @@ type evidenceJSON struct {
 
 type postJSON struct {
 	Chat, MsgID, Sender, At string
+	Post                    string // the post as the seen row keeps it ("": none)
 }
 
 type reportJSON struct {
@@ -489,7 +547,7 @@ func (e *env) memberShow(ctx context.Context, st *store.Store, session *store.Se
 		return fail(err)
 	}
 	for _, p := range posts {
-		rec.Posts = append(rec.Posts, postJSON{p.Chat, p.MsgID, p.Sender, p.ServerTime.UTC().Format(time.RFC3339)})
+		rec.Posts = append(rec.Posts, postJSON{p.Chat, p.MsgID, p.Sender, p.ServerTime.UTC().Format(time.RFC3339), p.Kept})
 	}
 	reps, err := st.ReportsFor(ctx, ids)
 	if err != nil {
