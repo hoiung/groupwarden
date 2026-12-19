@@ -38,6 +38,10 @@ const (
 	KindBannedPost     = "banned_post"      // a post by a banned member, deleted as it arrives, as the bot kept it
 )
 
+// KeptPostKinds are the reports that show a post a ban deleted (or left), as
+// the bot kept it: one copy per post across both.
+var KeptPostKinds = []string{KindAdminBanPost, KindBannedPost}
+
 // Buttons on reports (Telegram renders them; the names are the contract).
 const (
 	ButtonUndo           = "Undo"
