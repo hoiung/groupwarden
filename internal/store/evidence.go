@@ -64,6 +64,19 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	return res.LastInsertId()
 }
 
+// KeptCopyExists reports, inside tx, whether a report of kind already shows
+// the post msgID in chat through its evidence copy (an earlier ban's kept
+// copy of the post, which a later ban does not write again).
+func KeptCopyExists(ctx context.Context, tx *sql.Tx, kind, chat, msgID string) (bool, error) {
+	var found bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM reports r JOIN evidence e ON e.id = r.evidence_id
+	WHERE r.kind = ? AND e.chat = ? AND e.msg_id = ?)`, kind, chat, msgID).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("read kept copies: %w", err)
+	}
+	return found, nil
+}
+
 // DeleteEvidence removes a copy InsertEvidence wrote earlier in tx that
 // nothing came to refer to. It has no file yet: a download starts only once
 // the transaction commits.
