@@ -437,8 +437,9 @@ func (k *Kit) Banned(member client.Member, community string) bool {
 	return ok
 }
 
-// Reports lists the stored reports of kind, oldest first (read through a
-// handle of the test's own: the store has no by-kind query).
+// Reports lists the stored reports of kind, oldest first, with or without an
+// evidence copy (read through a handle of the test's own: the store's
+// ReportsOfKind lists only those whose copy is kept).
 func (k *Kit) Reports(kind string) []store.Report {
 	k.T.Helper()
 	db, err := sql.Open("sqlite", "file:"+k.DBPath+"?_pragma=busy_timeout(10000)")
