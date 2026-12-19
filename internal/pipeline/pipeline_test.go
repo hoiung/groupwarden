@@ -139,7 +139,18 @@ func TestInboxRowGoneAfterDecision(t *testing.T) {
 	if n, _ := s.Counter(ctx, "2026-10-06", "decided"); n != 1 {
 		t.Fatalf("decision record count %d, want 1", n)
 	}
-	// No copy of the member's text survives on disk.
+	// The post's seen row keeps its text, for a ban's kept copy, until the
+	// row is purged; then no copy of the member's text survives on disk.
+	posts, err := s.SeenBy(ctx, []string{"99999000000444@lid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(posts) != 1 || !strings.Contains(posts[0].Kept, memberText) {
+		t.Fatalf("seen rows %+v, want the post with its text kept", posts)
+	}
+	if _, err := s.PurgeSeen(ctx, t0.Add(time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Checkpoint(ctx); err != nil {
 		t.Fatal(err)
 	}
