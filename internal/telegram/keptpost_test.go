@@ -88,7 +88,7 @@ func TestBanKeepsPosts(t *testing.T) {
 		}
 		got, err := h.k.Store.ReportsOfKinds(h.k.Ctx, []string{ledger.KindAdminBanPost}, time.Time{})
 		if err != nil || len(got) != 2 {
-			t.Fatalf("ReportsOfKind %+v %v, want the 2 kept posts", got, err)
+			t.Fatalf("ReportsOfKinds %+v %v, want the 2 kept posts", got, err)
 		}
 	})
 	t.Run("edit-keeps-edited-text", func(t *testing.T) {
