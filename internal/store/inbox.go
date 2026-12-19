@@ -100,8 +100,9 @@ func (s *Store) InboxUndecidedThrough(ctx context.Context, id int64) (bool, erro
 }
 
 // Decide records a decision for row in one transaction: record writes the
-// decision, the inbox row (and with it the member's text) is deleted, and the
-// delivery is marked seen so a redelivery is ignored.
+// decision, the inbox row is deleted, and the delivery is marked seen so a
+// redelivery is ignored. The member's text survives only in seen.post, for a
+// ban's kept copy, until PurgeSeen drops the row.
 func (s *Store) Decide(ctx context.Context, row InboxRow, seen Seen, record func(tx *sql.Tx) error) error {
 	return s.Write(ctx, func(tx *sql.Tx) error {
 		if err := record(tx); err != nil {
