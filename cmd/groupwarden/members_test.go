@@ -181,7 +181,7 @@ func TestLedgerSummary(t *testing.T) {
 func TestLedgerPosts(t *testing.T) {
 	te := newTestEnv(t, &clienttest.Fake{})
 	te.provision(t)
-	if code := te.sub("ledger", "posts"); code != 0 || te.out.String() != "no kept posts of admin bans\n" {
+	if code := te.sub("ledger", "posts"); code != 0 || te.out.String() != "no kept posts of bans\n" {
 		t.Fatalf("none kept: exit %d %q", code, te.out)
 	}
 	ctx := context.Background()
@@ -209,6 +209,18 @@ func TestLedgerPosts(t *testing.T) {
 			Action: "deleted for everyone"}, nil, at); err != nil {
 			return err
 		}
+		// A post of theirs deleted as it arrived after the ban: listed too.
+		arrived, err := store.InsertEvidence(ctx, tx, store.Evidence{Chat: cmdGroup, Community: cmdCommunity,
+			Sender: spammerLID, Subject: spammerLID, MsgID: "P1b", TargetID: "P1b", MsgTime: at,
+			Fields: `[{"name":"body","text":"ARRIVAL-TEXT","match":"ARRIVAL-TEXT"}]`, Normalised: `[]`}, at)
+		if err != nil {
+			return err
+		}
+		if _, err := store.InsertReport(ctx, tx, store.Report{Kind: ledger.KindBannedPost, Community: cmdCommunity,
+			Subject: spammerLID, EvidenceID: arrived, Text: "A banned member posted in community a: the post as the bot kept it.",
+			Action: "deleted for everyone (its sender is banned)"}, nil, at); err != nil {
+			return err
+		}
 		// A later post of theirs, kept by a later ban: listed first.
 		later, err := store.InsertEvidence(ctx, tx, store.Evidence{Chat: cmdGroup, Community: cmdCommunity,
 			Sender: spammerLID, Subject: spammerLID, MsgID: "P2", TargetID: "P2", MsgTime: at.Add(time.Hour),
@@ -231,7 +243,8 @@ func TestLedgerPosts(t *testing.T) {
 		code := te.sub(args...)
 		out := te.out.String()
 		for _, want := range []string{"2026-12-19 15:43 UTC", "(Ann)", "Sender: Promo Pat", "Action: deleted for everyone",
-			"Attachment: image, not kept", "Message:\nKEPT-TEXT join my group\n"} {
+			"Attachment: image, not kept", "Message:\nKEPT-TEXT join my group\n",
+			"Action: deleted for everyone (its sender is banned)", "Message:\nARRIVAL-TEXT\n"} {
 			if code != 0 || !strings.Contains(out, want) || strings.Contains(out, "rule hit") {
 				t.Fatalf("--since %q: exit %d %q, want %q and no rule hit", since, code, out, want)
 			}
@@ -241,7 +254,7 @@ func TestLedgerPosts(t *testing.T) {
 		}
 	}
 	if code := te.sub("ledger", "posts", "--since", "2026-12-20"); code != 0 ||
-		te.out.String() != "no kept posts of admin bans\n" {
+		te.out.String() != "no kept posts of bans\n" {
 		t.Fatalf("since after: exit %d %q", code, te.out)
 	}
 	if code := te.sub("ledger", "posts", "--since", "19/12/2026"); code != exitUsage {
