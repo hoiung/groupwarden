@@ -114,9 +114,10 @@ VALUES ('msg|old', ?, 'OLD', ?, ?)`, group, at.UnixMilli(), at.UnixMilli()); err
 	}
 }
 
-// TestSeenPostKept: a post's seen row keeps its text; an edit replaces it on
-// the post it edits and keeps none of its own; `member forget` empties it,
-// and an edit arriving after that leaves it empty.
+// TestSeenPostKept: a post's seen row keeps its text; its sender's edit
+// replaces it on the post it edits (another member's does not) and keeps none
+// of its own; `member forget` empties it, and an edit arriving after that
+// leaves it empty.
 func TestSeenPostKept(t *testing.T) {
 	ctx := context.Background()
 	const (
@@ -151,7 +152,11 @@ func TestSeenPostKept(t *testing.T) {
 		return p
 	}
 	decide("P1", Seen{Chat: group, MsgID: "P1", ServerTime: at, Sender: sender, Post: "first"})
-	decide("E1", Seen{Chat: group, MsgID: "E1", ServerTime: at, EditOf: "P1", Post: "edited"})
+	decide("E0", Seen{Chat: group, MsgID: "E0", ServerTime: at, EditOf: "P1", EditBy: "99999000000666@lid", Post: "not theirs"})
+	if postOf("P1") != "first" {
+		t.Fatalf("P1 %q after another member's edit, want it unchanged", postOf("P1"))
+	}
+	decide("E1", Seen{Chat: group, MsgID: "E1", ServerTime: at, EditOf: "P1", EditBy: sender, Post: "edited"})
 	if postOf("P1") != "edited" || postOf("E1") != "" {
 		t.Fatalf("P1 %q, E1 %q, want P1 as edited and nothing kept on the edit's row", postOf("P1"), postOf("E1"))
 	}
@@ -161,7 +166,7 @@ func TestSeenPostKept(t *testing.T) {
 	if _, err := s.ForgetMember(ctx, []string{sender}); err != nil {
 		t.Fatal(err)
 	}
-	decide("E2", Seen{Chat: group, MsgID: "E2", ServerTime: at, EditOf: "P1", Post: "edited again"})
+	decide("E2", Seen{Chat: group, MsgID: "E2", ServerTime: at, EditOf: "P1", EditBy: sender, Post: "edited again"})
 	if postOf("P1") != "" {
 		t.Fatalf("P1 %q after member forget and a later edit, want it empty", postOf("P1"))
 	}
