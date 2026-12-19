@@ -124,7 +124,10 @@ Store commands (work beside run):
                                save the message on stdin as one sample (no --config needed);
                                --public also swaps phone numbers, emails and URL paths for fixtures (names and
                                @handles stay: write a public sample by hand), for tests/corpus
-  ledger summary               count shadow and enforce actions per community
+  ledger summary               count shadow and enforce actions per community, automatic (by the bot) and manual
+                               (ordered by an admin)
+  ledger posts [--since <YYYY-MM-DD>]
+                               print the posts admins' bans deleted, with their text, while their copy is kept
   ban add|remove <lid|phone>   add to or lift from the ban list [--community <id>]
   ban list                     print the ban list
   member show <lid|phone>      print everything held about one person (JSON)
@@ -157,7 +160,7 @@ func (e *env) run(args []string) int {
 	case "pair", "run", "groups", "resolve-link", "check", "healthcheck", "sync-config", "schedule", "backup",
 		"backup-dir", "backup-failed", "restore":
 	case "corpus", "ledger", "ban", "member":
-		subs := map[string][]string{"corpus": {"test", "add"}, "ledger": {"summary"}, "ban": {"add", "remove", "list"},
+		subs := map[string][]string{"corpus": {"test", "add"}, "ledger": {"summary", "posts"}, "ban": {"add", "remove", "list"},
 			"member": {"show", "forget"}}[cmd]
 		if len(rest) == 0 || !slices.Contains(subs, rest[0]) {
 			fmt.Fprintf(e.stderr, "usage: groupwarden %s %s ...\n", cmd, strings.Join(subs, "|"))
@@ -186,6 +189,7 @@ func (e *env) run(args []string) int {
 	public := fs.Bool("public", false, "corpus add: full redaction, for the public tests/corpus")
 	repo := fs.String("repo", "", "sync-config: the staging clone of the private config repo")
 	identity := fs.String("identity", "", "restore: the file holding the age private key the backups are encrypted to")
+	since := fs.String("since", "", "ledger posts: from this date on (YYYY-MM-DD, UTC)")
 	logLevel := fs.String("log-level", e.getenv("GROUPWARDEN_LOG_LEVEL"), "debug, info, warn or error (default info)")
 	args, err := parseInterspersed(fs, rest)
 	if err != nil {
@@ -249,6 +253,8 @@ func (e *env) run(args []string) int {
 		return e.schedule(cfg, args[0])
 	case "ledger summary":
 		return e.ledgerSummary(ctx, cfg)
+	case "ledger posts":
+		return e.ledgerPosts(ctx, cfg, *since)
 	case "ban add", "ban remove", "ban list":
 		return e.ban(ctx, l, strings.TrimPrefix(cmd, "ban "), args, *community)
 	case "member show", "member forget":
