@@ -1,0 +1,215 @@
+package telegram_test
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hoiung/groupwarden/internal/client"
+	"github.com/hoiung/groupwarden/internal/ledger"
+	"github.com/hoiung/groupwarden/internal/modtest"
+	"github.com/hoiung/groupwarden/internal/store"
+	"github.com/hoiung/groupwarden/internal/telegram"
+	"github.com/hoiung/groupwarden/internal/telegram/telegramtest"
+)
+
+// postText delivers a post no rule matches from the kit spammer in chat,
+// with text and a display name.
+func (h *harness) postText(id string, chat client.JID, text string) {
+	h.t.Helper()
+	m := h.k.Msg(id, chat, modtest.Spammer, text)
+	m.SenderAlt, m.PushName = modtest.SpammerPhone, "Promo Pat"
+	h.k.Deliver(m)
+}
+
+// kept maps each post an admin's ban kept a copy of (by message ID) to its
+// report and evidence copy.
+func (h *harness) kept() map[string]struct {
+	r  store.Report
+	ev store.Evidence
+} {
+	h.t.Helper()
+	out := map[string]struct {
+		r  store.Report
+		ev store.Evidence
+	}{}
+	reps, err := h.k.Store.ReportsOfKind(h.k.Ctx, ledger.KindAdminBanPost, time.Time{})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	for _, r := range reps {
+		ev, ok, err := h.k.Store.Evidence(h.k.Ctx, r.EvidenceID)
+		if err != nil || !ok {
+			h.t.Fatalf("report %d: evidence %v %v", r.ID, ok, err)
+		}
+		if _, dup := out[ev.MsgID]; dup {
+			h.t.Fatalf("post %s kept twice", ev.MsgID)
+		}
+		out[ev.MsgID] = struct {
+			r  store.Report
+			ev store.Evidence
+		}{r, ev}
+	}
+	return out
+}
+
+// TestBanKeepsPosts (#15): a ban from the admin chat keeps a copy of each post
+// it deletes or leaves, from the post's seen row, and shows it in the admin
+// chat as a report of its own; a later ban writes no second copy.
+func TestBanKeepsPosts(t *testing.T) {
+	t.Run("number-ban-keeps-and-shows", func(t *testing.T) {
+		h := newHarness(t, "")
+		h.postText("P1", modtest.G1, "KEPT-TEXT-ONE join my group")
+		h.postText("P2", modtest.G2, "KEPT-TEXT-TWO join my group")
+		h.command(telegramtest.ChatID, adminUser, "/ban "+spammerNumber, 0)
+		kept := h.kept()
+		if len(kept) != 2 {
+			t.Fatalf("kept %v, want P1 and P2", kept)
+		}
+		for id, text := range map[string]string{"P1": "KEPT-TEXT-ONE", "P2": "KEPT-TEXT-TWO"} {
+			k := kept[id]
+			if k.r.Action != "deleted for everyone" || !contains(k.r.Text, "Banned in the admin chat by", "(Ann)") ||
+				k.r.Subject == "" || k.ev.PushName != "Promo Pat" || k.ev.Rule != "" ||
+				!strings.Contains(telegram.MessageText(&k.ev), text) {
+				t.Fatalf("%s: report %+v, evidence %+v", id, k.r, k.ev)
+			}
+		}
+		h.drain()
+		var shown int
+		for _, r := range h.srv.Requests("sendMessage") {
+			if contains(r.Params["text"], "KEPT-TEXT-", "Action: deleted for everyone", "Promo Pat") {
+				shown++
+			}
+		}
+		if shown != 2 {
+			t.Fatalf("%d posts shown in the admin chat, want 2", shown)
+		}
+		got, err := h.k.Store.ReportsOfKind(h.k.Ctx, ledger.KindAdminBanPost, time.Time{})
+		if err != nil || len(got) != 2 {
+			t.Fatalf("ReportsOfKind %+v %v, want the 2 kept posts", got, err)
+		}
+	})
+	t.Run("edit-keeps-edited-text", func(t *testing.T) {
+		h := newHarness(t, "")
+		h.postText("P1", modtest.G1, "ORIGINAL-TEXT")
+		e := h.k.Msg("E1", modtest.G1, modtest.Spammer, "EDITED-TEXT")
+		e.SenderAlt, e.TargetID, e.IsEdit = modtest.SpammerPhone, "P1", true
+		h.k.Deliver(e)
+		h.command(telegramtest.ChatID, adminUser, "/ban "+spammerNumber, 0)
+		kept := h.kept()
+		ev := kept["P1"].ev
+		if len(kept) != 1 || telegram.MessageText(&ev) != "EDITED-TEXT" {
+			t.Fatalf("kept %+v, want P1 as edited", kept)
+		}
+	})
+	t.Run("reported-post-not-copied-again", func(t *testing.T) {
+		h := newHarness(t, "")
+		r := watchOnly(t, h)
+		h.postText("P2", modtest.G2, "KEPT-TEXT-OTHER")
+		h.command(telegramtest.ChatID, adminUser, "/ban", h.head(r.ID))
+		kept := h.kept()
+		if _, ok := kept["W1"]; ok || len(kept) != 1 || kept["P2"].r.Action != "deleted for everyone" {
+			t.Fatalf("kept %+v, want only P2 (W1 has its own report)", kept)
+		}
+	})
+	t.Run("too-old-and-shadow-left", func(t *testing.T) {
+		cfg := strings.Replace(modtest.Config, "    name: set b\n", "    name: set b\n    mode: shadow\n", 1)
+		if cfg == modtest.Config {
+			t.Fatal("the kit config has no community named set b")
+		}
+		h := newHarnessKit(t, modtest.NewConfig(t, cfg))
+		h.postText("OLD", modtest.G1, "KEPT-TEXT-OLD")
+		h.k.Clock.Advance(47*time.Hour + time.Minute) // past act_on_replay_max_age, within the seen table's 72 hours
+		h.postText("P3", modtest.GB, "KEPT-TEXT-SHADOW")
+		h.command(telegramtest.ChatID, adminUser, "/ban "+spammerNumber, 0)
+		kept := h.kept()
+		if !strings.HasPrefix(kept["OLD"].r.Action, "none: the message is older than act_on_replay_max_age") ||
+			!strings.HasSuffix(kept["OLD"].r.Action, "too old to delete") ||
+			kept["P3"].r.Action != "none: the community is in shadow mode, so the post stays" {
+			t.Fatalf("kept %+v", kept)
+		}
+	})
+	t.Run("nothing-kept-no-copy", func(t *testing.T) {
+		h := newHarness(t, "")
+		h.k.Deliver(&client.Undecryptable{Chat: modtest.G1, Sender: modtest.Spammer, SenderAlt: modtest.SpammerPhone,
+			ID: "UC1", Time: h.k.Clock.Now(), Reason: client.ReasonDecryptError, Detail: "synthetic"})
+		h.postText("P1", modtest.G2, "KEPT-TEXT-BEFORE")
+		// A row written before the bot kept posts has none.
+		if _, err := h.db().ExecContext(h.k.Ctx, `UPDATE seen SET post = '' WHERE msg_id = 'P1'`); err != nil {
+			t.Fatal(err)
+		}
+		h.command(telegramtest.ChatID, adminUser, "/ban "+spammerNumber, 0)
+		h.k.Fire()
+		if len(h.kept()) != 0 || !h.revoked(modtest.G1, "UC1") || !h.revoked(modtest.G2, "P1") {
+			t.Fatalf("kept %+v, calls %v, want both deleted and no copy", h.kept(), h.k.Fake.Calls())
+		}
+	})
+	t.Run("planned-again-no-second-copy", func(t *testing.T) {
+		h := newHarness(t, "")
+		h.postText("P1", modtest.G1, "KEPT-TEXT-ONCE")
+		h.command(telegramtest.ChatID, adminUser, "/ban "+spammerNumber, 0)
+		// The delete dropped before it went out (as the executor drops one an
+		// unban beat), so the next ban plans it again.
+		for _, q := range []string{`DELETE FROM outbox`,
+			`DELETE FROM report_ledger WHERE ledger_id IN (SELECT id FROM ledger WHERE action = 'revoke')`,
+			`DELETE FROM ledger WHERE action = 'revoke'`} {
+			if _, err := h.db().ExecContext(h.k.Ctx, q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h.command(telegramtest.ChatID, adminUser, "/ban "+spammerNumber, 0)
+		if !strings.Contains(h.lastReply(), "1 being deleted") || len(h.kept()) != 1 {
+			t.Fatalf("reply %q, kept %+v, want the delete planned again and one copy", h.lastReply(), h.kept())
+		}
+	})
+	t.Run("forget-strips-the-copy", func(t *testing.T) {
+		h := newHarness(t, "")
+		h.postText("P1", modtest.G1, "KEPT-TEXT-FORGET")
+		h.command(telegramtest.ChatID, adminUser, "/ban "+spammerNumber, 0)
+		h.drain()
+		if _, err := h.k.Store.ForgetMember(h.k.Ctx, modtest.SpammerM.IDs()); err != nil {
+			t.Fatal(err)
+		}
+		h.drain()
+		if len(h.kept()) != 0 {
+			t.Fatalf("kept %+v after member forget", h.kept())
+		}
+		var post string
+		if err := h.db().QueryRowContext(h.k.Ctx, `SELECT post FROM seen WHERE msg_id = 'P1'`).Scan(&post); err != nil ||
+			post != "" {
+			t.Fatalf("seen post %q (%v), want it emptied", post, err)
+		}
+		var stripped bool
+		for _, r := range h.srv.Requests("editMessageText") {
+			if strings.Contains(r.Params["text"], "(message text removed)") {
+				stripped = true
+			}
+		}
+		if !stripped {
+			t.Fatal("the admin chat's copy of the post was not stripped")
+		}
+	})
+}
+
+// TestKeptPostJSON: the seen row keeps the post as read, never the attachment.
+func TestKeptPostJSON(t *testing.T) {
+	h := newHarness(t, "")
+	m := h.k.Msg("P1", modtest.G1, modtest.Spammer, "caption text")
+	m.Media = &client.Media{Kind: "image", MimeType: "image/jpeg", Size: 2048, Raw: []byte("SECRET-MEDIA-KEY")}
+	h.k.Deliver(m)
+	var post string
+	if err := h.db().QueryRowContext(h.k.Ctx, `SELECT post FROM seen WHERE msg_id = 'P1'`).Scan(&post); err != nil {
+		t.Fatal(err)
+	}
+	var k struct {
+		Fields []client.Field `json:"fields"`
+		Media  *client.Media  `json:"media"`
+	}
+	if err := json.Unmarshal([]byte(post), &k); err != nil || len(k.Fields) != 1 || k.Media == nil ||
+		k.Media.Kind != "image" || k.Media.Raw != nil ||
+		strings.Contains(post, base64.StdEncoding.EncodeToString([]byte("SECRET-MEDIA-KEY"))) {
+		t.Fatalf("post %s (%v), want the caption and the image's description without its key", post, err)
+	}
+}
