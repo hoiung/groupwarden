@@ -164,6 +164,83 @@ func TestBanKeepsPosts(t *testing.T) {
 			t.Fatalf("reply %q, kept %+v, want the delete planned again and one copy", h.lastReply(), h.kept())
 		}
 	})
+	// An attachment is described with why it is not kept (#15 Opus F1).
+	t.Run("attachment-described-not-kept", func(t *testing.T) {
+		h := newHarness(t, "")
+		m := h.k.Msg("P1", modtest.G1, modtest.Spammer, "KEPT-TEXT-CAPTION")
+		m.SenderAlt, m.Fields[0].Name = modtest.SpammerPhone, "caption"
+		m.Media = &client.Media{Kind: "image", MimeType: "image/jpeg", Size: 3 << 20, Raw: []byte("media")}
+		h.k.Deliver(m)
+		h.command(telegramtest.ChatID, adminUser, "/ban "+spammerNumber, 0)
+		h.drain()
+		var shown bool
+		for _, r := range h.srv.Requests("sendMessage") {
+			if contains(r.Params["text"], "KEPT-TEXT-CAPTION",
+				"Attachment: image (3.0 MB), not available: the bot saves an attachment only for a post a rule matches") {
+				shown = true
+			}
+		}
+		if !shown {
+			t.Fatalf("no kept post shows its attachment's reason: %+v", h.srv.Requests("sendMessage"))
+		}
+	})
+	// A ban from a report in a community in shadow mode is only recorded: its
+	// kept posts say so, also those in a community in enforce mode.
+	t.Run("recorded-only-ban", func(t *testing.T) {
+		cfg := strings.Replace(modtest.Config, "    name: community a\n", "    name: community a\n    mode: shadow\n", 1)
+		if cfg == modtest.Config {
+			t.Fatal("the kit config has no community named community a")
+		}
+		h := newHarnessKit(t, modtest.NewConfig(t, cfg))
+		r := watchOnly(t, h)
+		h.postText("PB", modtest.GB, "KEPT-TEXT-ENFORCED-COMMUNITY")
+		h.press(adminUser, "ban", r.ID)
+		k := h.kept()["PB"]
+		if k.r.Action != "none: the ban is only recorded (its report's community is in shadow mode), so the post stays" ||
+			!strings.HasPrefix(k.r.Text, "Recorded in the admin chat by") {
+			t.Fatalf("kept PB %+v", k.r)
+		}
+	})
+	t.Run("paused-deleted-once-the-pause-ends", func(t *testing.T) {
+		h := newHarness(t, "")
+		h.postText("P1", modtest.G1, "KEPT-TEXT-PAUSED")
+		h.command(telegramtest.ChatID, adminUser, "/pause", 0)
+		h.command(telegramtest.ChatID, adminUser, "/ban "+spammerNumber, 0)
+		if got := h.kept()["P1"].r.Action; got != "deleted for everyone once the pause ends" {
+			t.Fatalf("action %q", got)
+		}
+	})
+	// An unreadable kept post never fails the ban: its copy shows why.
+	t.Run("unreadable-kept-post-still-bans", func(t *testing.T) {
+		h := newHarness(t, "")
+		h.postText("P1", modtest.G1, "KEPT-TEXT-CORRUPT")
+		if _, err := h.db().ExecContext(h.k.Ctx, `UPDATE seen SET post = '{not json' WHERE msg_id = 'P1'`); err != nil {
+			t.Fatal(err)
+		}
+		h.command(telegramtest.ChatID, adminUser, "/ban "+spammerNumber, 0)
+		h.k.Fire()
+		ev := h.kept()["P1"].ev
+		if !h.revoked(modtest.G1, "P1") || !strings.Contains(telegram.MessageText(&ev), "could not be read") {
+			t.Fatalf("reply %q, calls %v, copy %q", h.lastReply(), h.k.Fake.Calls(), telegram.MessageText(&ev))
+		}
+	})
+	// Another member's edit of the post (a poll vote, an added option) and
+	// an edit with nothing readable keep the text before them.
+	t.Run("edit-by-another-or-empty-keeps-text", func(t *testing.T) {
+		h := newHarness(t, "")
+		h.postText("P1", modtest.G1, "KEPT-TEXT-ORIGINAL")
+		other := h.k.Msg("E1", modtest.G1, modtest.Member, "OTHER-MEMBER-TEXT")
+		other.TargetID, other.IsEdit = "P1", true
+		h.k.Deliver(other)
+		empty := h.k.Msg("E2", modtest.G1, modtest.Spammer, "")
+		empty.SenderAlt, empty.TargetID, empty.IsEdit, empty.Fields = modtest.SpammerPhone, "P1", true, nil
+		h.k.Deliver(empty)
+		h.command(telegramtest.ChatID, adminUser, "/ban "+spammerNumber, 0)
+		ev := h.kept()["P1"].ev
+		if got := telegram.MessageText(&ev); got != "KEPT-TEXT-ORIGINAL" {
+			t.Fatalf("kept text %q, want the original", got)
+		}
+	})
 	t.Run("forget-strips-the-copy", func(t *testing.T) {
 		h := newHarness(t, "")
 		h.postText("P1", modtest.G1, "KEPT-TEXT-FORGET")
