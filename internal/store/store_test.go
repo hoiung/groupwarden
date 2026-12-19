@@ -104,8 +104,9 @@ VALUES ('msg|P1', '99999000000111@g.us', 'P1', 1, 1, '99999000000444@lid', '')`)
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	var version, posts int
-	if err := s.db.QueryRowContext(ctx, `SELECT version FROM schema_version`).Scan(&version); err != nil || version != 13 {
-		t.Fatalf("schema version %d (%v), want 13", version, err)
+	if err := s.db.QueryRowContext(ctx, `SELECT version FROM schema_version`).Scan(&version); err != nil ||
+		version != len(migrations) {
+		t.Fatalf("schema version %d (%v), want %d", version, err, len(migrations))
 	}
 	for _, index := range []string{"seen_sender_alt", "evidence_sender", "evidence_sender_alt", "ledger_address", "bans_ledger"} {
 		var n int
@@ -116,6 +117,41 @@ VALUES ('msg|P1', '99999000000111@g.us', 'P1', 1, 1, '99999000000444@lid', '')`)
 	}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM seen`).Scan(&posts); err != nil || posts != 1 {
 		t.Fatalf("%d posts (%v), want the one written at version 12 kept", posts, err)
+	}
+}
+
+// TestMigrate13To14: a version-13 database opened by this binary gains the
+// seen rows' kept post, ” on the rows written before, which stay.
+func TestMigrate13To14(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "groupwarden.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range append(append([]string{`CREATE TABLE schema_version (version INTEGER NOT NULL)`}, migrations[:13]...),
+		`INSERT INTO schema_version (version) VALUES (13)`,
+		`INSERT INTO seen (dedupe_key, chat, msg_id, server_time, decided_at, sender, sender_alt)
+VALUES ('msg|P1', '99999000000111@g.us', 'P1', 1, 1, '99999000000444@lid', '')`) {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(ctx, path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	var version int
+	if err := s.db.QueryRowContext(ctx, `SELECT version FROM schema_version`).Scan(&version); err != nil || version != 14 {
+		t.Fatalf("schema version %d (%v), want 14", version, err)
+	}
+	got, err := s.SeenBy(ctx, []string{"99999000000444@lid"})
+	if err != nil || len(got) != 1 || got[0].MsgID != "P1" || got[0].Kept != "" {
+		t.Fatalf("posts %+v (%v), want the one written at version 13, with no post kept", got, err)
 	}
 }
 
