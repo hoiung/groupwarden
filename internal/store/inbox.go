@@ -16,7 +16,7 @@ type InboxRow struct {
 	ReceivedAt time.Time
 }
 
-// Seen identifies a decided delivery; only IDs and times are kept, never text.
+// Seen identifies a decided delivery: IDs and times, and for a post its text.
 type Seen struct {
 	Chat       string
 	MsgID      string
@@ -27,6 +27,12 @@ type Seen struct {
 	// else (an edit, a membership change), so only posts are ever deleted by
 	// them (PostsBy).
 	Sender, SenderAlt string
+	// Post is the post as the bot read it (the pipeline's JSON: display name,
+	// fields, attachment description, never the attachment), kept as long as
+	// the row, so a ban from the admin chat keeps and shows the posts it
+	// deletes; "" for what is not a post. With EditOf set (an edit), Post
+	// replaces the kept text of the post EditOf names, and this row keeps none.
+	Post, EditOf string
 }
 
 // InboxPut stores an event unless the same delivery is already queued or was
@@ -105,12 +111,24 @@ func (s *Store) Decide(ctx context.Context, row InboxRow, seen Seen, record func
 		if n, err := res.RowsAffected(); err != nil || n != 1 {
 			return fmt.Errorf("inbox row %d was not deleted (affected %d): %v", row.ID, n, err)
 		}
+		post := seen.Post
+		if seen.EditOf != "" {
+			post = ""
+		}
 		_, err = tx.ExecContext(ctx, `
-INSERT INTO seen (dedupe_key, chat, msg_id, server_time, decided_at, sender, sender_alt) VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO seen (dedupe_key, chat, msg_id, server_time, decided_at, sender, sender_alt, post) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (dedupe_key) DO NOTHING`, row.Key, seen.Chat, seen.MsgID, seen.ServerTime.UnixMilli(), s.now().UnixMilli(),
-			seen.Sender, seen.SenderAlt)
+			seen.Sender, seen.SenderAlt, post)
 		if err != nil {
 			return fmt.Errorf("seen insert: %w", err)
+		}
+		if seen.EditOf != "" && seen.Post != "" {
+			// Only a post of its own keeps text (its sender is set), so a
+			// post `member forget` emptied stays empty.
+			if _, err := tx.ExecContext(ctx, `UPDATE seen SET post = ? WHERE chat = ? AND msg_id = ? AND sender != ''`,
+				seen.Post, seen.Chat, seen.EditOf); err != nil {
+				return fmt.Errorf("seen edit: %w", err)
+			}
 		}
 		return nil
 	})
@@ -135,7 +153,9 @@ type Post struct {
 	Chat       string
 	MsgID      string
 	Sender     string
+	SenderAlt  string
 	ServerTime time.Time
+	Kept       string // Seen.Post ("": none kept)
 }
 
 // PostsBy lists, inside q (a transaction), the posts written by any of
@@ -151,7 +171,7 @@ type Post struct {
 // sender (written before store migration 12, or not a post of their own) are
 // never listed.
 func PostsBy(ctx context.Context, q queryer, senders, chats []string) ([]Post, error) {
-	rows, err := q.QueryContext(ctx, `SELECT s.chat, s.msg_id, s.sender, s.server_time FROM seen s
+	rows, err := q.QueryContext(ctx, `SELECT s.chat, s.msg_id, s.sender, s.sender_alt, s.server_time, s.post FROM seen s
 WHERE s.rowid IN (`+seenOf+`)
 	AND s.chat IN (SELECT value FROM json_each(?2))
 	AND s.msg_id != '' AND NOT EXISTS (SELECT 1 FROM ledger l WHERE l.action = 'revoke' AND l.chat = s.chat
@@ -165,7 +185,7 @@ ORDER BY s.server_time, s.chat, s.msg_id`, jsonList(nonEmpty(senders)), jsonList
 // SeenBy lists every post of senders the seen table keeps (matched on either
 // address), oldest first, for `member show`.
 func (s *Store) SeenBy(ctx context.Context, senders []string) ([]Post, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT chat, msg_id, sender, server_time FROM seen
+	rows, err := s.db.QueryContext(ctx, `SELECT chat, msg_id, sender, sender_alt, server_time, post FROM seen
 WHERE rowid IN (`+seenOf+`)
 ORDER BY server_time, chat, msg_id`, jsonList(nonEmpty(senders)))
 	return scanPosts(rows, err)
@@ -178,8 +198,8 @@ ORDER BY server_time, chat, msg_id`, jsonList(nonEmpty(senders)))
 const seenOf = `SELECT rowid FROM seen WHERE sender IN (SELECT value FROM json_each(?1)) AND sender != ''
 	UNION SELECT rowid FROM seen WHERE sender_alt IN (SELECT value FROM json_each(?1)) AND sender != ''`
 
-// scanPosts reads the rows of a seen query that selects chat, msg_id, sender
-// and server_time.
+// scanPosts reads the rows of a seen query that selects chat, msg_id, sender,
+// sender_alt, server_time and post.
 func scanPosts(rows *sql.Rows, err error) ([]Post, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read seen: %w", err)
@@ -189,7 +209,7 @@ func scanPosts(rows *sql.Rows, err error) ([]Post, error) {
 	for rows.Next() {
 		var p Post
 		var at int64
-		if err := rows.Scan(&p.Chat, &p.MsgID, &p.Sender, &at); err != nil {
+		if err := rows.Scan(&p.Chat, &p.MsgID, &p.Sender, &p.SenderAlt, &at, &p.Kept); err != nil {
 			return nil, fmt.Errorf("read seen: %w", err)
 		}
 		p.ServerTime = time.UnixMilli(at)
