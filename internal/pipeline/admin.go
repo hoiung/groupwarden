@@ -258,7 +258,7 @@ func (a *Admin) postDeletes(ctx context.Context, tx *sql.Tx, m client.Member, sc
 		default:
 			n.Deleting++
 		}
-		if err := a.keepCopy(ctx, tx, m, p, in, actor, paused); err != nil {
+		if err := a.keepCopy(ctx, tx, m, p, in, actor, paused, enforce); err != nil {
 			return nil, n, err
 		}
 		out = append(out, in)
