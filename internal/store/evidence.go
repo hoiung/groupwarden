@@ -65,13 +65,15 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	return res.LastInsertId()
 }
 
-// KeptCopyExists reports, inside tx, whether a report of kind already shows
-// the post msgID in chat through its evidence copy (an earlier ban's kept
-// copy of the post, which a later ban does not write again).
-func KeptCopyExists(ctx context.Context, tx *sql.Tx, kind, chat, msgID string) (bool, error) {
+// KeptCopyExists reports, inside tx, whether a report of any of kinds already
+// shows the post targetID in chat (the post itself, or an edit of it) through
+// its evidence copy: an earlier kept copy of the post, which is not written
+// again.
+func KeptCopyExists(ctx context.Context, tx *sql.Tx, kinds []string, chat, targetID string) (bool, error) {
 	var found bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM reports r JOIN evidence e ON e.id = r.evidence_id
-	WHERE r.kind = ? AND e.chat = ? AND e.msg_id = ?)`, kind, chat, msgID).Scan(&found)
+	WHERE r.kind IN (SELECT value FROM json_each(?)) AND e.chat = ? AND e.target_id = ?)`, jsonList(kinds), chat,
+		targetID).Scan(&found)
 	if err != nil {
 		return false, fmt.Errorf("read kept copies: %w", err)
 	}
