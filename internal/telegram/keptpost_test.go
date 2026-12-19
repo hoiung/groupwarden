@@ -242,8 +242,8 @@ func TestBanKeepsPosts(t *testing.T) {
 		}
 	})
 	// A post the banned member sends after the ban is deleted as it arrives
-	// and kept and shown the same way (his "case in", 2026-12-19); once per
-	// post, and not for a post a rule already reported with its own copy.
+	// and kept and shown the same way (AC 2.4); once per post, and not for a
+	// post a watch-only rule already showed with its own copy.
 	t.Run("banned-member-post-kept-on-arrival", func(t *testing.T) {
 		h := newHarness(t, "")
 		h.postText("P1", modtest.G1, "KEPT-TEXT-BEFORE-BAN")
@@ -278,6 +278,54 @@ func TestBanKeepsPosts(t *testing.T) {
 		}
 		if !shown {
 			t.Fatal("the post deleted on arrival was not shown in the admin chat")
+		}
+	})
+	// A log rule's match is only counted in the daily summary, so a banned
+	// member's post it matched is kept and shown as one no rule matched.
+	t.Run("log-rule-match-kept-on-arrival", func(t *testing.T) {
+		cfg := strings.Replace(modtest.Config, "rules:\n  list:\n", "rules:\n  list:\n    - name: note\n      action: log\n"+
+			"      when:\n        words: notes\n", 1)
+		cfg = strings.Replace(cfg, "word_lists:\n", "word_lists:\n  notes: [\"logword\"]\n", 1)
+		if !strings.Contains(cfg, "name: note") || !strings.Contains(cfg, "notes: [") {
+			t.Fatal("the kit config's rules or word lists moved")
+		}
+		h := newHarnessKit(t, modtest.NewConfig(t, cfg))
+		h.command(telegramtest.ChatID, adminUser, "/ban "+spammerNumber, 0)
+		h.postText("L1", modtest.G1, "LOGWORD-TEXT logword")
+		h.k.Fire()
+		reps, err := h.k.Store.ReportsOfKinds(h.k.Ctx, []string{ledger.KindBannedPost}, time.Time{})
+		if err != nil || len(reps) != 1 || len(h.k.Reports(ledger.KindLog)) != 1 || !h.revoked(modtest.G1, "L1") {
+			t.Fatalf("banned-post reports %+v (%v), log reports %d, calls %v", reps, err, len(h.k.Reports(ledger.KindLog)),
+				h.k.Fake.Calls())
+		}
+	})
+	t.Run("paused-arrival-deleted-once-the-pause-ends", func(t *testing.T) {
+		h := newHarness(t, "")
+		h.command(telegramtest.ChatID, adminUser, "/ban "+spammerNumber, 0)
+		h.command(telegramtest.ChatID, adminUser, "/pause", 0)
+		h.postText("P2", modtest.G1, "ARRIVAL-TEXT-PAUSED")
+		reps, err := h.k.Store.ReportsOfKinds(h.k.Ctx, []string{ledger.KindBannedPost}, time.Time{})
+		if err != nil || len(reps) != 1 || reps[0].Action != "deleted for everyone once the pause ends (its sender is banned)" {
+			t.Fatalf("banned-post reports %+v (%v)", reps, err)
+		}
+	})
+	// One copy per post: a delete WhatsApp refused, then an edit of the post
+	// (its delete planned again), and a later ban of the person, keep the one
+	// copy.
+	t.Run("refused-then-edited-one-copy", func(t *testing.T) {
+		h := newHarness(t, "")
+		h.command(telegramtest.ChatID, adminUser, "/ban "+spammerNumber, 0)
+		h.k.Fake.FailNext("Revoke", client.ErrNotAdmin)
+		h.postText("P4", modtest.G1, "ARRIVAL-TEXT-REFUSED")
+		h.k.Fire()
+		e := h.k.Msg("E4", modtest.G1, modtest.Spammer, "ARRIVAL-TEXT-REFUSED-EDITED")
+		e.SenderAlt, e.TargetID, e.IsEdit = modtest.SpammerPhone, "P4", true
+		h.k.Deliver(e)
+		h.k.Fire()
+		h.command(telegramtest.ChatID, adminUser, "/ban "+spammerNumber, 0)
+		reps, err := h.k.Store.ReportsOfKinds(h.k.Ctx, ledger.KeptPostKinds, time.Time{})
+		if err != nil || len(reps) != 1 {
+			t.Fatalf("kept-post reports %+v (%v), want one for P4", reps, err)
 		}
 	})
 	t.Run("forget-strips-the-copy", func(t *testing.T) {
